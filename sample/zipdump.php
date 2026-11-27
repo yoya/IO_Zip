@@ -1,10 +1,7 @@
 <?php
 
-if (is_readable('vendor/autoload.php')) {
-    require 'vendor/autoload.php';
-} else {
-    require_once('IO/Zip.php');
-}
+require_once dirname(__FILE__).'/../IO/Zip.php';
+
 $options = getopt("f:hvtdR");
 
 if ((isset($options['f']) === false) || (($options['f'] !== "-") && is_readable($options['f']) === false)) {
