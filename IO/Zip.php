@@ -156,12 +156,12 @@ class IO_Zip {
         $sigCountTable = [];
         foreach ($this->chunkList as $chunk) {
             $sig = $chunk["Signature"];
-            if (isset($this->sigCountTable[$sig])) {
-                $this->sigCountTable[$sig] += 1;
+            if (isset($sigCountTable[$sig])) {
+                $sigCountTable[$sig] += 1;
             } else {
-                $this->sigCountTable[$sig] = 1;
+                $sigCountTable[$sig] = 1;
             }
-            $sigCount = $this->sigCountTable[$sig];
+            $sigCount = $sigCountTable[$sig];
             echo self::signatureName($sig)." #".$sigCount.PHP_EOL;
             foreach ($chunk as $key => $value) {
                 if (is_array($value)) {
