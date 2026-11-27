@@ -109,7 +109,7 @@ class IO_Zip {
             case "PK\x05\x05": // Digital signature
                 $chunk['SizeOfData'] = $reader->getUI16LE();
                 if ($chunk['SizeOfData']) {
-                    $chunk['SignatureData'] = $reader->getData();
+                    $chunk['SignatureData'] = $reader->getData($chunk['SizeOfData']);
                 }
                 break;
             case "PK\x05\x06": // I. End of central directory record

@@ -102,5 +102,14 @@ check('comment: data', true, strpos($stdout, "  ZIPComment: comment\n") !== fals
 list($status, $stdout, $stderr) = dumpZip(zip(array('a.txt' => 'hello'), 'comment')."trailing", 'echo $z->chunkList[2]["ZIPComment"];');
 check('comment: length', 'comment', $stdout);
 
+/*
+ * digital signature is read by SizeOfData (getData() had no length)
+ */
+list($status, $stdout, $stderr) = dumpZip(zip(array('a.txt' => 'hello'), '', "PK\x05\x05".pack('v', 3).'sig'));
+check('digital signature: exit status', 0, $status);
+check('digital signature: no warnings', '', $stderr);
+check('digital signature: data', true, strpos($stdout, "Digital signature #1\n  Signature: PK\x05\x05\n  SizeOfData: 3\n  SignatureData: sig\n") !== false);
+check('digital signature: next chunk', true, strpos($stdout, "End of central directory record #1\n") !== false);
+
 echo "passed: $passed, failed: $failed".PHP_EOL;
 exit($failed ? 1 : 0);
