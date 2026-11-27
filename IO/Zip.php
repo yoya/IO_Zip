@@ -36,6 +36,8 @@ class IO_Zip {
          * zip header info
          */
         $this->chunkList = array();
+        $this->offsetOfPayload = null;
+        $this->offsetOfCentralDirectory = null;
         $done = false;
         while (true) {
             $signature = $reader->getData(4);

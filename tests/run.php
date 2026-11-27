@@ -140,5 +140,11 @@ check('descriptor: offsets', true, strpos($stdout, "OffsetPayload:35\nOffsetCent
 list($status, $stdout, $stderr) = dumpZip(descriptorZip(array('a.txt' => 'hello'), '', true), 'echo json_encode($z->chunkList[0]["DataDescriptor"]), " ", count($z->chunkList);');
 check('descriptor without signature', '{"CRC32":'.$crc.',"CompressSize":5,"UncompressSize":5} 3', $stdout);
 
+/*
+ * parse() again on the same object takes the offsets of the new data
+ */
+list($status, $stdout, $stderr) = dumpZip($basic, '$z->parse(base64_decode("'.base64_encode(zip(array('long_name.txt' => 'x'))).'")); echo $z->offsetOfPayload, ",", $z->offsetOfCentralDirectory, ",", count($z->chunkList);');
+check('parse twice: offsets', '43,44,3', $stdout);
+
 echo "passed: $passed, failed: $failed".PHP_EOL;
 exit($failed ? 1 : 0);
