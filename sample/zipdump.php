@@ -21,5 +21,10 @@ $opts['hexdump'] = isset($options['h']);
 
 $zlibdata = file_get_contents($filename);
 $zip = new IO_Zip();
-$zip->parse($zlibdata);
+try {
+    $zip->parse($zlibdata);
+} catch (Exception $e) {
+    fprintf(STDERR, "%s\n", $e->getMessage());
+    exit(1);
+}
 $zip->dump();

@@ -146,5 +146,18 @@ check('descriptor without signature', '{"CRC32":'.$crc.',"CompressSize":5,"Uncom
 list($status, $stdout, $stderr) = dumpZip($basic, '$z->parse(base64_decode("'.base64_encode(zip(array('long_name.txt' => 'x'))).'")); echo $z->offsetOfPayload, ",", $z->offsetOfCentralDirectory, ",", count($z->chunkList);');
 check('parse twice: offsets', '43,44,3', $stdout);
 
+/*
+ * zipdump.php: usage and parse errors
+ */
+list($status, $stdout, $stderr) = runPHP(array('sample/zipdump.php'), '');
+check('zipdump no argument: exit status', 1, $status);
+check('zipdump no argument: usage', 0, strpos($stderr, "Usage: php zipdump.php -f <zip_file>"));
+list($status, $stdout, $stderr) = runPHP(array('sample/zipdump.php', '-f', '-'), substr($basic, 0, 20));
+check('zipdump truncated: exit status', 1, $status);
+check('zipdump truncated: message', "getUI32LE: 20 < 18 + 4\n", $stderr);
+list($status, $stdout, $stderr) = runPHP(array('sample/zipdump.php', '-f', '-'), $basic);
+check('zipdump: exit status', 0, $status);
+check('zipdump: output', true, strpos($stdout, "End of central directory record #1\n") !== false);
+
 echo "passed: $passed, failed: $failed".PHP_EOL;
 exit($failed ? 1 : 0);
