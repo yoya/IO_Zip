@@ -111,5 +111,34 @@ check('digital signature: no warnings', '', $stderr);
 check('digital signature: data', true, strpos($stdout, "Digital signature #1\n  Signature: PK\x05\x05\n  SizeOfData: 3\n  SignatureData: sig\n") !== false);
 check('digital signature: next chunk', true, strpos($stdout, "End of central directory record #1\n") !== false);
 
+/*
+ * data descriptor (general purpose flag bit 3) after the file data
+ */
+// local file header with the sizes only in the data descriptor
+function descriptorZip($files, $signature = "PK\x07\x08", $headerHasSize = false) {
+    $locals = '';
+    $centrals = '';
+    foreach ($files as $name => $data) {
+        $centrals .= centralHeader($name, $data, strlen($locals), 8);
+        $size = $headerHasSize ? strlen($data) : 0;
+        $locals .= "PK\x03\x04".pack('vvvvvVVVvv', 20, 8, 0, 0x6a20, 0x4941, 0, $size, $size, strlen($name), 0).$name.$data;
+        $locals .= $signature.pack('VVV', crc32($data), strlen($data), strlen($data));
+    }
+    return $locals.$centrals.endOfCentralDirectory(count($files), strlen($centrals), strlen($locals));
+}
+$crc = sprintf('%u', crc32('hello'));
+list($status, $stdout, $stderr) = dumpZip(descriptorZip(array('a.txt' => 'hello', 'b/' => '', 'c.txt' => "xPK\x07\x08yz")));
+check('descriptor: no warnings', '', $stderr);
+check('descriptor: no unknown', false, strpos($stdout, "Unknown"));
+check('descriptor: local file header #3', true, strpos($stdout, "Local file header #3\n") !== false);
+check('descriptor: central directory #3', true, strpos($stdout, "Central directory structure #3\n") !== false);
+check('descriptor: end of central directory', true, strpos($stdout, "End of central directory record #1\n") !== false);
+check('descriptor: values', true, strpos($stdout, "  FileName: a.txt\n  DataDescriptor: $crc,5,5\n") !== false);
+check('descriptor: empty data', true, strpos($stdout, "  FileName: b/\n  DataDescriptor: 0,0,0\n") !== false);
+check('descriptor: signature in data', true, strpos($stdout, "  FileName: c.txt\n  DataDescriptor: ".sprintf('%u', crc32("xPK\x07\x08yz")).",7,7\n") !== false);
+check('descriptor: offsets', true, strpos($stdout, "OffsetPayload:35\nOffsetCentralDirectory:162\n") !== false);
+list($status, $stdout, $stderr) = dumpZip(descriptorZip(array('a.txt' => 'hello'), '', true), 'echo json_encode($z->chunkList[0]["DataDescriptor"]), " ", count($z->chunkList);');
+check('descriptor without signature', '{"CRC32":'.$crc.',"CompressSize":5,"UncompressSize":5} 3', $stdout);
+
 echo "passed: $passed, failed: $failed".PHP_EOL;
 exit($failed ? 1 : 0);

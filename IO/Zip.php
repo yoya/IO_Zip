@@ -58,13 +58,40 @@ class IO_Zip {
                 if ($chunk['ExtraLen']) {
                     $chunk['Extra'] = $reader->getData($chunk['ExtraLen']);
                 }
-                if ($chunk['CompressSize']) {
-                    // B. File data
-                    // $this->chunkList []= $reader->getData($chunk['CompressSize']);
-                    if (is_null($this->offsetOfPayload)) {
-                        $this->offsetOfPayload = $reader->getOffset()[0];
+                $dataOffset = $reader->getOffset()[0];
+                $dataSize = $chunk['CompressSize'];
+                $hasDescriptor = ($chunk['GeneralFlag'] & 0x08) && ($dataSize > 0);
+                if (($chunk['GeneralFlag'] & 0x08) && ($dataSize === 0)) {
+                    // the size is only in the data descriptor after the data.
+                    // find its signature followed by the size of the data before it.
+                    $pos = $dataOffset;
+                    while (($pos = strpos($zipdata, "PK\x07\x08", $pos)) !== false) {
+                        if ((strlen($zipdata) >= $pos + 16) &&
+                            (unpack('V', substr($zipdata, $pos + 8, 4))[1] === $pos - $dataOffset)) {
+                            $dataSize = $pos - $dataOffset;
+                            $hasDescriptor = true;
+                            break;
+                        }
+                        $pos++;
                     }
-                    $reader->incrementOffset($chunk['CompressSize'], 0);
+                }
+                if ($dataSize) {
+                    // B. File data
+                    // $this->chunkList []= $reader->getData($dataSize);
+                    if (is_null($this->offsetOfPayload)) {
+                        $this->offsetOfPayload = $dataOffset;
+                    }
+                    $reader->incrementOffset($dataSize, 0);
+                }
+                if ($hasDescriptor) {
+                    // C. Data descriptor (the signature is optional)
+                    if (substr($zipdata, $reader->getOffset()[0], 4) === "PK\x07\x08") {
+                        $reader->incrementOffset(4, 0);
+                    }
+                    $chunk['DataDescriptor'] = array(
+                        'CRC32' => $reader->getUI32LE(),
+                        'CompressSize' => $reader->getUI32LE(),
+                        'UncompressSize' => $reader->getUI32LE());
                 }
                 break;
             case "PK\x06\x08": // E. Archive extra data record
