@@ -93,5 +93,14 @@ list($status, $stdout, $stderr) = dumpZip($basic, '$z->dump(); $z->dump();');
 check('dump twice: no warnings', '', $stderr);
 check('dump twice: counter starts at 1', 2, substr_count($stdout, "Local file header #1\n"));
 
+/*
+ * ZIP comment is read by ZIPCommentLen (the key was misspelled)
+ */
+list($status, $stdout, $stderr) = dumpZip(zip(array('a.txt' => 'hello'), 'comment'));
+check('comment: no warnings', '', $stderr);
+check('comment: data', true, strpos($stdout, "  ZIPComment: comment\n") !== false);
+list($status, $stdout, $stderr) = dumpZip(zip(array('a.txt' => 'hello'), 'comment')."trailing", 'echo $z->chunkList[2]["ZIPComment"];');
+check('comment: length', 'comment', $stdout);
+
 echo "passed: $passed, failed: $failed".PHP_EOL;
 exit($failed ? 1 : 0);

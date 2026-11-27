@@ -121,7 +121,7 @@ class IO_Zip {
                 $chunk['StartOffsetCentralDirectory'] = $reader->getUI32LE();
                 $chunk['ZIPCommentLen'] = $reader->getUI16LE();
                 if ($chunk['ZIPCommentLen']) {
-                    $chunk['ZIPComment'] = $reader->getData($chunk['ZipCommentLen']);
+                    $chunk['ZIPComment'] = $reader->getData($chunk['ZIPCommentLen']);
                 }
                 $done = true;
                 break ;
