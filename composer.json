@@ -1,0 +1,21 @@
+{
+    "name": "yoya/io_zip",
+    "type": "library",
+    "description": "ZIP archive structure parser library",
+    "keywords": ["zip", "archive"],
+    "homepage": "https://github.com/yoya/IO_Zip",
+    "license": "MIT",
+    "authors": [
+        {
+            "name": "yoya",
+            "email": "yoya@awm.jp"
+        }
+    ],
+    "require": {
+        "php": ">=5.6",
+        "yoya/io_bit": "^4.0"
+    },
+    "autoload": {
+        "psr-0": { "IO_Zip": "." }
+    }
+}
