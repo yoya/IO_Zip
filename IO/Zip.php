@@ -26,7 +26,7 @@ class IO_Zip {
         if (isset($signatureTable[$sig])) {
             return $signatureTable[$sig];
         }
-        return "Unknonw Signature";
+        return "Unknown Signature";
     }
     function parse($zipdata, $offset = 0) {
         $reader = new IO_Bit();

@@ -434,6 +434,7 @@ check('dump zip64', true, strpos(dumped($z), "Zip64 end of central directory rec
 check('signatureName', array('Local file header', 'Central directory structure', 'End of central directory record',
                              'Digital signature', 'Archive extra data record', 'Zip64 end of central directory locator'),
       array_map(array('IO_Zip', 'signatureName'), array("PK\x03\x04", "PK\x01\x02", "PK\x05\x06", "PK\x05\x05", "PK\x06\x08", "PK\x06\x07")));
+check('signatureName unknown', 'Unknown Signature', IO_Zip::signatureName('JUNK'));
 
 /*
  * zipdump.php on the test data
