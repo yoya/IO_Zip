@@ -448,11 +448,65 @@ foreach (array('basic.zip', 'empty.zip', 'dir.zip', 'descriptor.zip', 'records.z
 }
 list($status, $stdout, $stderr) = runPHP(array('sample/zipdump.php', '-h', '-f', 'tests/data/basic.zip'), '');
 check('zipdump -h: exit status', 0, $status);
-check('zipdump -h: output', dumped(parsed('basic.zip')[0]), $stdout);
+ob_start();
+parsed('basic.zip')[0]->dump(array('hexdump' => true));
+check('zipdump -h: output', ob_get_clean(), $stdout);
 foreach (array('truncated.zip' => 'getData: 150 < 149 + 9', 'no_eocd.zip' => 'getData: 227 < 227 + 4') as $file => $msg) {
     list($status, $stdout, $stderr) = runPHP(array('sample/zipdump.php', '-f', "tests/data/$file"), '');
     check("zipdump $file: exit status", 1, $status);
     check("zipdump $file: message", "$msg\n", $stderr);
+}
+
+/*
+ * dump -h: the bytes of each record (local file header with its data and data descriptor)
+ */
+function hexdumpOf($data, $offset, $length) {
+    $b = new IO_Bit();
+    $b->input($data);
+    ob_start();
+    $b->hexdump($offset, $length);
+    return ob_get_clean();
+}
+function hexdumped($z) {
+    ob_start();
+    $z->dump(array('hexdump' => true));
+    return ob_get_clean();
+}
+// record ranges: file => array(array(offset, length), ...)
+$ranges = array(
+    'descriptor.zip' => array(array(0, 35 + 5 + 16), array(56, 35 + 3 + 12), array(106, 51), array(157, 51), array(208, 22)),
+    'records.zip' => array(array(0, 32), array(32, 12), array(44, 47), array(91, 9), array(100, 22)),
+    'unknown.zip' => array(array(0, 32), array(32, 4)),
+);
+foreach ($ranges as $file => $range) {
+    list($z, $out) = parsed($file);
+    $d = data($file);
+    $plain = explode("\n", rtrim(dumped($z), "\n"));
+    $expect = '';
+    $n = 0;
+    foreach ($plain as $line) {
+        if ((substr($line, 0, 1) !== ' ') && ($n > 0)) { // a record ends before the next unindented line
+            $expect .= hexdumpOf($d, $range[$n - 1][0], $range[$n - 1][1]);
+            $n = (strpos($line, 'Offset') === 0) ? -1 : $n;
+        }
+        if ((substr($line, 0, 1) !== ' ') && ($n >= 0)) {
+            $n++;
+        }
+        $expect .= $line."\n";
+    }
+    check("dump -h $file: output", $expect, hexdumped($z));
+    check("dump -h $file: record ranges", $range, array_map(function($i) { return array($i['Offset'], $i['Length']); }, $z->chunkInfoList));
+}
+// stub: offsets in the input
+list($z, $out) = parsed('stub.zip', 8);
+check('dump -h stub: first record', true, strpos(hexdumped($z), "Local file header #1\n  Signature: PK\x03\x04") === 0);
+check('dump -h stub: first bytes at offset 8', true, strpos(hexdumped($z), "0x00000000                           50 4b 03 04") !== false);
+check('dump without -h: no hexdump', false, strpos(dumped($z), '0123456789abcdef'));
+foreach (array('basic.zip', 'empty.zip', 'dir.zip', 'descriptor.zip', 'records.zip', 'zip64.zip', 'unknown.zip') as $file) {
+    list($status, $stdout, $stderr) = runPHP(array('sample/zipdump.php', '-h', '-f', "tests/data/$file"), '');
+    list($z, $out) = parsed($file);
+    check("zipdump -h $file: no warnings", '', $stderr);
+    check("zipdump -h $file: output", $out.hexdumped($z), $stdout);
 }
 
 echo "passed: $passed, failed: $failed".PHP_EOL;

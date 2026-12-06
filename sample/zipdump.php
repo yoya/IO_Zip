@@ -24,4 +24,4 @@ try {
     fprintf(STDERR, "%s\n", $e->getMessage());
     exit(1);
 }
-$zip->dump();
+$zip->dump($opts);

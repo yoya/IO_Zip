@@ -13,6 +13,11 @@ class IO_Zip {
     var $chunkList = null;
     var $offsetOfPayload = null;
     var $offsetOfCentralDirectory = null;
+    // added for dump -h and build() (chunkList is unchanged)
+    var $zipdata = null;       // the input of the last parse()
+    var $parseOffset = null;   // the offset given to parse()
+    var $chunkInfoList = null; // same keys as chunkList: Offset and Length of the record in the input,
+                               // and for local file headers Data and DescriptorSignature
     static function signatureName($sig) {
         static $signatureTable = [
             "PK\x01\x02" => "Central directory structure",
@@ -38,8 +43,13 @@ class IO_Zip {
         $this->chunkList = array();
         $this->offsetOfPayload = null;
         $this->offsetOfCentralDirectory = null;
+        $this->zipdata = $zipdata;
+        $this->parseOffset = $offset;
+        $this->chunkInfoList = array();
         $done = false;
         while (true) {
+            $chunkOffset = $reader->getOffset()[0];
+            $info = array();
             $signature = $reader->getData(4);
             $chunk = ['Signature' => $signature];
             switch ($signature) {
@@ -77,6 +87,8 @@ class IO_Zip {
                         $pos++;
                     }
                 }
+                $info['Data'] = (string) substr($zipdata, $dataOffset, $dataSize);
+                $info['DescriptorSignature'] = false;
                 if ($dataSize) {
                     // B. File data
                     // $this->chunkList []= $reader->getData($dataSize);
@@ -88,6 +100,7 @@ class IO_Zip {
                 if ($hasDescriptor) {
                     // C. Data descriptor (the signature is optional)
                     if (substr($zipdata, $reader->getOffset()[0], 4) === "PK\x07\x08") {
+                        $info['DescriptorSignature'] = true;
                         $reader->incrementOffset(4, 0);
                     }
                     $chunk['DataDescriptor'] = array(
@@ -162,6 +175,9 @@ class IO_Zip {
                 break ;
             }
             $this->chunkList []= $chunk;
+            $info['Offset'] = $chunkOffset;
+            $info['Length'] = $reader->getOffset()[0] - $chunkOffset;
+            $this->chunkInfoList []= $info;
             if ($done) {
                 break;
             }
@@ -182,8 +198,13 @@ class IO_Zip {
         return array('Year' => $year, 'Month' => $month, 'Day' => $day);
     }
     function dump($opt = array()) {
+        $hexdump = (empty($opt['hexdump']) === false) && is_string($this->zipdata);
+        if ($hexdump) {
+            $bit = new IO_Bit();
+            $bit->input($this->zipdata);
+        }
         $sigCountTable = [];
-        foreach ($this->chunkList as $chunk) {
+        foreach ($this->chunkList as $idx => $chunk) {
             $sig = $chunk["Signature"];
             if (isset($sigCountTable[$sig])) {
                 $sigCountTable[$sig] += 1;
@@ -197,6 +218,10 @@ class IO_Zip {
                     $value = implode(",", $value);
                 }
                 echo "  $key: $value".PHP_EOL;
+            }
+            if ($hexdump && isset($this->chunkInfoList[$idx])) {
+                $info = $this->chunkInfoList[$idx];
+                $bit->hexdump($info['Offset'], $info['Length']);
             }
         }
         echo "OffsetPayload:{$this->offsetOfPayload}".PHP_EOL;
