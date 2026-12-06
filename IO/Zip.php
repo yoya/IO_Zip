@@ -227,4 +227,142 @@ class IO_Zip {
         echo "OffsetPayload:{$this->offsetOfPayload}".PHP_EOL;
         echo "OffsetCentralDirectory:{$this->offsetOfCentralDirectory}".PHP_EOL;
     }
+
+    function putDosTime($writer, $t) {
+        $writer->putUI16LE(($t['Hour'] << 11) | ($t['Minute'] << 5) | ($t['Second'] >> 1));
+    }
+    function putDosDate($writer, $d) {
+        $writer->putUI16LE((($d['Year'] - 1980) << 9) | ($d['Month'] << 5) | $d['Day']);
+    }
+    static function field($chunk, $key) {
+        return isset($chunk[$key]) ? $chunk[$key] : '';
+    }
+    /*
+     * build: write the archive from chunkList.
+     *   Recomputed: FileNameLen, ExtraLen, FileCommentLen, ZIPCommentLen,
+     *   ExtraFieldLength, SizeOfData, RelativeOffsetOfLocalHeader,
+     *   SizeOfCentralDirectory and StartOffsetCentralDirectory (with the same
+     *   base as the input: the start of the file or of the archive).
+     *   Kept as parsed: the file data (chunkInfoList[]['Data']), CRC32, sizes,
+     *   entry counts and data descriptors. The bytes before the parse offset
+     *   and after the end of central directory record are kept.
+     */
+    function build($opts = array()) {
+        if (is_null($this->chunkList) || is_null($this->chunkInfoList)) {
+            throw new IO_Bit_Exception("build: nothing parsed");
+        }
+        // offset base of the input (start of the file or of the archive)
+        $origCdStart = null;
+        $localKeyByOffset = array();
+        foreach ($this->chunkList as $idx => $chunk) {
+            $sig = $chunk['Signature'];
+            if (! in_array($sig, array("PK\x03\x04", "PK\x06\x08", "PK\x01\x02", "PK\x05\x05", "PK\x05\x06"), true)) {
+                throw new IO_Bit_Exception("build: unsupported record: ".bin2hex($sig));
+            }
+            $info = $this->chunkInfoList[$idx];
+            if ($sig === "PK\x03\x04") {
+                $localKeyByOffset[$info['Offset']] = $idx;
+            }
+            if (is_null($origCdStart) && (($sig === "PK\x01\x02") || ($sig === "PK\x05\x05") || ($sig === "PK\x05\x06"))) {
+                $origCdStart = $info['Offset'];
+            }
+        }
+        $eocd = end($this->chunkList);
+        if (($eocd === false) || ($eocd['Signature'] !== "PK\x05\x06")) {
+            throw new IO_Bit_Exception("build: no end of central directory record");
+        }
+        $base = $origCdStart - $eocd['StartOffsetCentralDirectory'];
+        // the local file headers and the records before the central directory
+        $writer = new IO_Bit();
+        $writer->putData((string) substr($this->zipdata, 0, $this->parseOffset));
+        $newOffset = array();
+        $cdStart = null;
+        foreach ($this->chunkList as $idx => $chunk) {
+            $info = $this->chunkInfoList[$idx];
+            $sig = $chunk['Signature'];
+            $pos = $writer->getOffset()[0];
+            $newOffset[$idx] = $pos;
+            if (is_null($cdStart) && (($sig === "PK\x01\x02") || ($sig === "PK\x05\x05") || ($sig === "PK\x05\x06"))) {
+                $cdStart = $pos;
+            }
+            $writer->putData($sig);
+            switch ($sig) {
+              case "PK\x03\x04":
+                $name = self::field($chunk, 'FileName');
+                $extra = self::field($chunk, 'Extra');
+                $writer->putUI16LE($chunk['VersionNeeded']);
+                $writer->putUI16LE($chunk['GeneralFlag']);
+                $writer->putUI16LE($chunk['CompressionMethod']);
+                $this->putDosTime($writer, $chunk['LastModTime']);
+                $this->putDosDate($writer, $chunk['LastModDate']);
+                $writer->putUI32LE($chunk['CRC32']);
+                $writer->putUI32LE($chunk['CompressSize']);
+                $writer->putUI32LE($chunk['UncompressSize']);
+                $writer->putUI16LE(strlen($name));
+                $writer->putUI16LE(strlen($extra));
+                $writer->putData($name.$extra);
+                $writer->putData($info['Data']);
+                if (isset($chunk['DataDescriptor'])) {
+                    if ($info['DescriptorSignature']) {
+                        $writer->putData("PK\x07\x08");
+                    }
+                    $desc = $chunk['DataDescriptor'];
+                    $writer->putUI32LE($desc['CRC32']);
+                    $writer->putUI32LE($desc['CompressSize']);
+                    $writer->putUI32LE($desc['UncompressSize']);
+                }
+                break;
+              case "PK\x06\x08":
+                $data = self::field($chunk, 'ExtraFieldData');
+                $writer->putUI32LE(strlen($data));
+                $writer->putData($data);
+                break;
+              case "PK\x01\x02":
+                $name = self::field($chunk, 'FileName');
+                $extra = self::field($chunk, 'Extra');
+                $comment = self::field($chunk, 'FileComment');
+                $origLocal = $chunk['RelativeOffsetOfLocalHeader'] + $base;
+                if (! isset($localKeyByOffset[$origLocal])) {
+                    throw new IO_Bit_Exception("build: RelativeOffsetOfLocalHeader does not point to a local file header: ".$chunk['RelativeOffsetOfLocalHeader']);
+                }
+                $writer->putUI16LE($chunk['VersionMadeBy']);
+                $writer->putUI16LE($chunk['VersionNeeded']);
+                $writer->putUI16LE($chunk['GeneralFlag']);
+                $writer->putUI16LE($chunk['CompressionMethod']);
+                $this->putDosTime($writer, $chunk['LastModTime']);
+                $this->putDosDate($writer, $chunk['LastModDate']);
+                $writer->putUI32LE($chunk['CRC32']);
+                $writer->putUI32LE($chunk['CompressSize']);
+                $writer->putUI32LE($chunk['UncompressSize']);
+                $writer->putUI16LE(strlen($name));
+                $writer->putUI16LE(strlen($extra));
+                $writer->putUI16LE(strlen($comment));
+                $writer->putUI16LE($chunk['DiskNumberStart']);
+                $writer->putUI16LE($chunk['InternalFileAttr']);
+                $writer->putUI32LE($chunk['ExternalFileAttr']);
+                $writer->putUI32LE($newOffset[$localKeyByOffset[$origLocal]] - $base);
+                $writer->putData($name.$extra.$comment);
+                break;
+              case "PK\x05\x05":
+                $data = self::field($chunk, 'SignatureData');
+                $writer->putUI16LE(strlen($data));
+                $writer->putData($data);
+                break;
+              case "PK\x05\x06":
+                $comment = self::field($chunk, 'ZIPComment');
+                $writer->putUI16LE($chunk['NumOfDisk']);
+                $writer->putUI16LE($chunk['NumOfDiskWithStartCentralDirectory']);
+                $writer->putUI16LE($chunk['TotalNumOfEntriesOnDisk']);
+                $writer->putUI16LE($chunk['TotalNumOfEntries']);
+                $writer->putUI32LE($pos - $cdStart);
+                $writer->putUI32LE($cdStart - $base);
+                $writer->putUI16LE(strlen($comment));
+                $writer->putData($comment);
+                break;
+            }
+        }
+        $info = end($this->chunkInfoList);
+        $writer->putData((string) substr($this->zipdata, $info['Offset'] + $info['Length']));
+        return $writer->output();
+    }
 }

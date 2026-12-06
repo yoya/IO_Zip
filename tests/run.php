@@ -509,5 +509,73 @@ foreach (array('basic.zip', 'empty.zip', 'dir.zip', 'descriptor.zip', 'records.z
     check("zipdump -h $file: output", $out.hexdumped($z), $stdout);
 }
 
+/*
+ * build
+ */
+function built($z) {
+    $e = null;
+    try {
+        return $z->build();
+    } catch (IO_Bit_Exception $e) {
+        return 'Exception: '.$e->getMessage();
+    }
+}
+foreach (array('basic.zip' => 0, 'empty.zip' => 0, 'dir.zip' => 0, 'descriptor.zip' => 0, 'records.zip' => 0, 'stub.zip' => 8) as $file => $offset) {
+    list($z, $out) = parsed($file, $offset);
+    check("build: $file round trip", data($file), built($z));
+}
+function parsed2($data, $offset = 0) {
+    $z = new IO_Zip();
+    ob_start();
+    $z->parse($data, $offset);
+    return array($z, ob_get_clean());
+}
+// stub with offsets from the start of the file (zip -A): the base is kept
+$fixed = data('stub.zip');
+list($z, $out) = parsed('stub.zip', 8);
+foreach ($z->chunkList as $i => $c) {
+    if ($c['Signature'] === "PK\x01\x02") {
+        $p = $z->chunkInfoList[$i]['Offset'] + 42;
+        $fixed = substr_replace($fixed, pack('V', $c['RelativeOffsetOfLocalHeader'] + 8), $p, 4);
+    }
+}
+$fixed = substr_replace($fixed, pack('V', 111), strlen($fixed) - 11 - 6, 4);
+list($z, $out) = parsed2($fixed, 8);
+check('build: stub with file offsets round trip', $fixed, built($z));
+$z->chunkList[0]['FileName'] = 'hello2.txt';
+$z->chunkList[2]['FileName'] = 'hello2.txt';
+list($z2, $out) = parsed2(built($z), 8);
+check('build: stub with file offsets, edited: 2nd local offset', 8 + 45 + 1, $z2->chunkList[3]['RelativeOffsetOfLocalHeader']);
+check('build: stub with file offsets, edited: cd offset', 8 + 103 + 1, end($z2->chunkList)['StartOffsetCentralDirectory']);
+// edit: longer names, extra and comments; lengths and offsets recomputed, data kept
+list($z, $out) = parsed('basic.zip');
+$z->chunkList[0]['FileName'] = 'hello-hello.txt';     // +6
+$z->chunkList[2]['FileName'] = 'hello-hello.txt';     // +6
+$z->chunkList[2]['FileComment'] = 'first comment';    // +8
+unset($z->chunkList[3]['Extra']);                     // -9
+$z->chunkList[4]['ZIPComment'] = 'zip';               // -8
+list($z2, $out) = parsed2(built($z));
+check('build edit: local FileNameLen', 15, $z2->chunkList[0]['FileNameLen']);
+check('build edit: data kept', 'hello', substr(built($z), $z2->offsetOfPayload, 5));
+check('build edit: 2nd local offset', 45 + 6, $z2->chunkList[3]['RelativeOffsetOfLocalHeader']);
+check('build edit: 2nd local found', 'world.txt', $z2->chunkList[1]['FileName']);
+check('build edit: cd FileCommentLen', 13, $z2->chunkList[2]['FileCommentLen']);
+check('build edit: cd ExtraLen', 0, $z2->chunkList[3]['ExtraLen']);
+check('build edit: cd offset', 103 + 6, $z2->chunkList[4]['StartOffsetCentralDirectory']);
+check('build edit: cd size', 124 + 6 + 8 - 9, $z2->chunkList[4]['SizeOfCentralDirectory']);
+check('build edit: ZIPCommentLen', 3, $z2->chunkList[4]['ZIPCommentLen']);
+check('build edit: counts and CRC kept', array(2, 2, $z->chunkList[2]['CRC32']),
+      array($z2->chunkList[4]['TotalNumOfEntries'], $z2->chunkList[4]['TotalNumOfEntriesOnDisk'], $z2->chunkList[2]['CRC32']));
+check('build edit: size', strlen(data('basic.zip')) + 6 + 6 + 8 - 9 - 8, strlen(built($z)));
+// records that build cannot write
+list($z, $out) = parsed('zip64.zip');
+check('build: zip64 throws', 'Exception: build: unsupported record: 504b0606', built($z));
+list($z, $out) = parsed('unknown.zip');
+check('build: unknown throws', 'Exception: build: unsupported record: 504b0909', built($z));
+list($z, $out) = parsed('basic.zip');
+$z->chunkList[2]['RelativeOffsetOfLocalHeader'] = 1;
+check('build: bad local offset throws', 'Exception: build: RelativeOffsetOfLocalHeader does not point to a local file header: 1', built($z));
+check('build: nothing parsed throws', 'Exception: build: nothing parsed', built(new IO_Zip()));
+
 echo "passed: $passed, failed: $failed".PHP_EOL;
 exit($failed ? 1 : 0);
