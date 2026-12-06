@@ -577,5 +577,26 @@ $z->chunkList[2]['RelativeOffsetOfLocalHeader'] = 1;
 check('build: bad local offset throws', 'Exception: build: RelativeOffsetOfLocalHeader does not point to a local file header: 1', built($z));
 check('build: nothing parsed throws', 'Exception: build: nothing parsed', built(new IO_Zip()));
 
+/*
+ * ziprebuild.php
+ */
+foreach (array('basic.zip', 'empty.zip', 'dir.zip', 'descriptor.zip', 'records.zip') as $file) {
+    list($status, $stdout, $stderr) = runPHP(array('sample/ziprebuild.php', '-f', "tests/data/$file"), '');
+    check("ziprebuild $file: exit status", 0, $status);
+    check("ziprebuild $file: no warnings", '', $stderr);
+    check("ziprebuild $file: output", data($file), $stdout);
+}
+list($status, $stdout, $stderr) = runPHP(array('sample/ziprebuild.php', '-o', '8', '-f', '-'), data('stub.zip'));
+check('ziprebuild stdin -o 8: output', data('stub.zip'), $stdout);
+foreach (array('truncated.zip' => 'getData: 150 < 149 + 9', 'zip64.zip' => 'build: unsupported record: 504b0606') as $file => $msg) {
+    list($status, $stdout, $stderr) = runPHP(array('sample/ziprebuild.php', '-f', "tests/data/$file"), '');
+    check("ziprebuild $file: exit status", 1, $status);
+    check("ziprebuild $file: message", "$msg\n", $stderr);
+    check("ziprebuild $file: no output", '', $stdout);
+}
+list($status, $stdout, $stderr) = runPHP(array('sample/ziprebuild.php'), '');
+check('ziprebuild no argument: exit status', 1, $status);
+check('ziprebuild no argument: usage', 0, strpos($stderr, 'Usage: php ziprebuild.php -f <zip_file>'));
+
 echo "passed: $passed, failed: $failed".PHP_EOL;
 exit($failed ? 1 : 0);
