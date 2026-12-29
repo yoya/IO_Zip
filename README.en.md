@@ -119,21 +119,21 @@ readme.txt        7      7  2026-11-27 12:34:56
   - Archive extra data record (`PK\x06\x08`): `ExtraFieldLength`, `ExtraFieldData`
 - `LastModTime` and `LastModDate` are the MS-DOS format split into arrays (`Hour`, `Minute`, `Second` and `Year`, `Month`, `Day`).
 - For a local file header with bit 3 of the general purpose flag set, the data descriptor after the file data is read into `DataDescriptor` (`CRC32`, `CompressSize`, `UncompressSize`). When the header has no size, the data length is found by searching for a data descriptor signature (`PK\x07\x08`) whose compressed size equals the distance from the start of the data.
-- At an unknown signature (Zip64 records included), it prints `Unknown: <hex> :<signature>` to standard output, adds a record with only `Signature`, and stops.
+- At an unknown signature, it prints `Unknown: <hex> :<signature>` to standard output, adds a record with only `Signature`, and stops.
 - `dump()` prints the name of the kind and a running number for each record, then `key: value` lines, and finally the two offsets. Array values are joined with `,`. The `hexdump` option (`-h` of zipdump.php) adds the bytes of each record after it.
 - `build()` makes the ZIP bytes from `chunkList` and returns them.
   - Recomputed: `FileNameLen`, `ExtraLen`, `FileCommentLen`, `ZIPCommentLen`, `ExtraFieldLength`, `SizeOfData`, `RelativeOffsetOfLocalHeader`, `SizeOfCentralDirectory` and `StartOffsetCentralDirectory`. The offsets use the same base as the input (the start of the archive, or the start of the file including a stub such as a self-extractor's).
   - Written as parsed: the file data (`Data` of `chunkInfoList`), CRC32, sizes, entry counts and data descriptors. The bytes before the parse offset and after the end of central directory record are kept.
   - An unmodified parse builds the same bytes as the input.
-  - It throws an IO_Bit_Exception when the records do not end with an end of central directory record, for Zip64 and unknown records, and when `RelativeOffsetOfLocalHeader` does not point to a local file header.
+  - It throws an IO_Bit_Exception when the records do not end with an end of central directory record, for the Zip64 end of central directory record and locator and unknown records, and when `RelativeOffsetOfLocalHeader` does not point to a local file header.
 - Truncated data, or data without an end of central directory record, gives an IO_Bit_Exception. zipdump.php prints the message to STDERR and exits with status 1.
 
 # Known limitations
 
 - No extraction and no CRC check. build does not recompute the sizes or CRC32 when the file data is changed. The central directory size is computed from the first central directory (or digital signature) record to the end record.
 - It only reads from the start in order; it does not look up the files from the end of central directory record or the central directory.
-- Zip64 is not supported. It stops at Zip64 records, and a local file header with a size of 0xFFFFFFFF gives an IO_Bit_Exception.
-- For a file without a size in the header, a data descriptor without its signature is not found, and the file data is taken as an unknown signature, which stops the parse. Zip64 data descriptors are not read correctly.
+- Zip64 is supported for reading only. A file with a Zip64 end of central directory record and locator cannot be built. Values such as `CompressSize` stay 0xFFFFFFFF as in the header; the real values are in `Extra`.
+- For a file without a size in the header, a data descriptor without its signature is not found, and the file data is taken as an unknown signature, which stops the parse.
 - Encryption and the contents of extra fields (`Extra`) are not interpreted.
 - The message for an unknown signature is printed to standard output by `parse()`.
 
