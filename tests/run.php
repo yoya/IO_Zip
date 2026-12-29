@@ -323,10 +323,59 @@ $records = array(
 check('records: chunks', $records, $z->chunkList);
 check('records: offsets', array(31, 44), array($z->offsetOfPayload, $z->offsetOfCentralDirectory));
 
-// Zip64 and unknown signatures stop the parse
+// Zip64 end of central directory record and locator
 list($z, $out) = parsed('zip64.zip');
-check('zip64: message', "Unknown: 504b0606 :PK\x06\x06\n", $out);
-check('zip64: chunks', array($records[0], $records[2], array('Signature' => "PK\x06\x06")), $z->chunkList);
+check('zip64: no output', '', $out);
+check('zip64: chunks', array($records[0], $records[2],
+    array('Signature' => "PK\x06\x06", 'SizeOfRecord' => 44, 'VersionMadeBy' => 45, 'VersionNeeded' => 45,
+          'NumOfDisk' => 0, 'NumOfDiskWithStartCentralDirectory' => 0,
+          'TotalNumOfEntriesOnDisk' => 1, 'TotalNumOfEntries' => 1,
+          'SizeOfCentralDirectory' => 47, 'StartOffsetCentralDirectory' => 32),
+    array('Signature' => "PK\x06\x07", 'NumOfDiskWithStartZip64EndOfCentralDirectory' => 0,
+          'OffsetZip64EndOfCentralDirectory' => 79, 'TotalNumOfDisks' => 1),
+    E(1, 47, 32)), $z->chunkList);
+
+// Zip64 local file header: the data size is in the extra field
+list($z, $out) = parsed('zip64local.zip');
+check('zip64 local: no output', '', $out);
+check('zip64 local: chunk count', 3, count($z->chunkList));
+check('zip64 local: CompressSize as in the header', 0xffffffff, $z->chunkList[0]['CompressSize']);
+check('zip64 local: data', 'hello', $z->chunkInfoList[0]['Data']);
+
+// Zip64 data descriptor: 8 byte sizes
+list($z, $out) = parsed('zip64desc.zip');
+check('zip64 descriptor: no output', '', $out);
+check('zip64 descriptor: chunk count', 5, count($z->chunkList));
+check('zip64 descriptor: values', array(
+    array('CRC32' => crc32('hello'), 'CompressSize' => 5, 'UncompressSize' => 5),
+    array('CRC32' => crc32('abc'), 'CompressSize' => 3, 'UncompressSize' => 3)),
+    array($z->chunkList[0]['DataDescriptor'], $z->chunkList[1]['DataDescriptor']));
+check('zip64 descriptor: data', array('hello', 'abc'),
+    array($z->chunkInfoList[0]['Data'], $z->chunkInfoList[1]['Data']));
+
+// broken Zip64 sizes (a size near 2^64 must not move the read position back)
+function parseError($data) {
+    try {
+        ob_start();
+        $z = new IO_Zip();
+        $z->parse($data);
+    } catch (IO_Bit_Exception $e) {
+        return $e->getMessage();
+    } finally {
+        ob_end_clean();
+    }
+    return null;
+}
+foreach (array("\x00\x01\x00\x00\x00\x00\x00\x00", "\xff\xff\xff\xff\xff\xff\xff\xff") as $i => $size) {
+    $d = data('zip64local.zip');
+    check("zip64 local: broken size $i", 0,
+          strpos((string) parseError(substr_replace($d, $size, 30 + 5 + 12, 8)), 'parse: Zip64 compressed size'));
+    $d = data('zip64.zip');
+    check("zip64 record: broken size $i", true,
+          ! is_null(parseError(substr_replace($d, $size, 79 + 4, 8))));
+}
+check('zip64 record: too small', 'parse: too small Zip64 end of central directory record: 43',
+      parseError(substr_replace(data('zip64.zip'), pack('V', 43), 79 + 4, 4)));
 list($z, $out) = parsed('unknown.zip');
 check('unknown: message', "Unknown: 504b0909 :PK\x09\x09\n", $out);
 check('unknown: chunks', array($records[0], array('Signature' => "PK\x09\x09")), $z->chunkList);
@@ -342,7 +391,7 @@ foreach (array('truncated.zip' => 'getData: 150 < 149 + 9', 'no_eocd.zip' => 'ge
     check("$file: IO_Bit_Exception", $msg, $e ? $e->getMessage() : null);
 }
 // every truncation of the valid files throws or stops at an unknown signature (child, time limit)
-$valid = array('basic.zip', 'empty.zip', 'dir.zip', 'descriptor.zip', 'records.zip');
+$valid = array('basic.zip', 'empty.zip', 'dir.zip', 'descriptor.zip', 'records.zip', 'zip64.zip', 'zip64local.zip', 'zip64desc.zip');
 $code = 'require "IO/Zip.php"; $r = array(); foreach (array_slice($argv, 1) as $f) { $data = file_get_contents($f); '.
         'for ($len = 0; $len < strlen($data); $len++) { $z = new IO_Zip(); ob_start(); '.
         'try { $z->parse(substr($data, 0, $len)); $last = end($z->chunkList); '.
@@ -430,7 +479,8 @@ list($z, $out) = parsed('empty.zip');
 $tail = "OffsetPayload:\nOffsetCentralDirectory:\n";
 check('dump empty: offsets', $tail, substr(dumped($z), -strlen($tail)));
 list($z, $out) = parsed('zip64.zip');
-check('dump zip64', true, strpos(dumped($z), "Zip64 end of central directory record #1\n  Signature: PK\x06\x06\nOffsetPayload:31\n") !== false);
+check('dump zip64 record', true, strpos(dumped($z), "Zip64 end of central directory record #1\n  Signature: PK\x06\x06\n  SizeOfRecord: 44\n  VersionMadeBy: 45\n") !== false);
+check('dump zip64 locator', true, strpos(dumped($z), "  OffsetZip64EndOfCentralDirectory: 79\n  TotalNumOfDisks: 1\nEnd of central directory record #1\n") !== false);
 check('signatureName', array('Local file header', 'Central directory structure', 'End of central directory record',
                              'Digital signature', 'Archive extra data record', 'Zip64 end of central directory locator'),
       array_map(array('IO_Zip', 'signatureName'), array("PK\x03\x04", "PK\x01\x02", "PK\x05\x06", "PK\x05\x05", "PK\x06\x08", "PK\x06\x07")));
@@ -520,7 +570,7 @@ function built($z) {
         return 'Exception: '.$e->getMessage();
     }
 }
-foreach (array('basic.zip' => 0, 'empty.zip' => 0, 'dir.zip' => 0, 'descriptor.zip' => 0, 'records.zip' => 0, 'stub.zip' => 8) as $file => $offset) {
+foreach (array('basic.zip' => 0, 'empty.zip' => 0, 'dir.zip' => 0, 'descriptor.zip' => 0, 'records.zip' => 0, 'zip64local.zip' => 0, 'zip64desc.zip' => 0, 'stub.zip' => 8) as $file => $offset) {
     list($z, $out) = parsed($file, $offset);
     check("build: $file round trip", data($file), built($z));
 }

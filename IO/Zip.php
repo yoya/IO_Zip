@@ -33,6 +33,21 @@ class IO_Zip {
         }
         return "Unknown Signature";
     }
+    // data of the Zip64 extended information extra field (0x0001), or null
+    static function zip64ExtraField($extra) {
+        $length = strlen($extra);
+        for ($pos = 0; $pos + 4 <= $length; $pos += 4 + $field['size']) {
+            $field = unpack('vid/vsize', substr($extra, $pos, 4));
+            if ($field['id'] === 0x0001) {
+                return (string) substr($extra, $pos + 4, $field['size']);
+            }
+        }
+        return null;
+    }
+    function getUI64LE($reader) {
+        $low = $reader->getUI32LE();
+        return $reader->getUI32LE() * 4294967296 + $low;
+    }
     function parse($zipdata, $offset = 0) {
         $reader = new IO_Bit();
         $reader->input($zipdata);
@@ -72,15 +87,29 @@ class IO_Zip {
                 }
                 $dataOffset = $reader->getOffset()[0];
                 $dataSize = $chunk['CompressSize'];
+                // Zip64: with the extra field, the data descriptor has 8 byte
+                // sizes, and a size of 0xFFFFFFFF in the header is in the field
+                // (uncompressed size, compressed size)
+                $zip64 = self::zip64ExtraField(self::field($chunk, 'Extra'));
+                if (($dataSize === 0xffffffff) && (strlen((string) $zip64) >= 16)) {
+                    $sizes = new IO_Bit();
+                    $sizes->input(substr($zip64, 8, 8));
+                    $dataSize = $this->getUI64LE($sizes);
+                    if ($dataSize > strlen($zipdata) - $dataOffset) {
+                        throw new IO_Bit_Exception("parse: Zip64 compressed size $dataSize is beyond the end of data");
+                    }
+                }
                 $hasDescriptor = ($chunk['GeneralFlag'] & 0x08) && ($dataSize > 0);
                 if (($chunk['GeneralFlag'] & 0x08) && ($dataSize === 0)) {
                     // the size is only in the data descriptor after the data.
                     // find its signature followed by the size of the data before it.
                     $pos = $dataOffset;
+                    $sizeBytes = is_null($zip64) ? 4 : 8;
                     while (($pos = strpos($zipdata, "PK\x07\x08", $pos)) !== false) {
-                        if ((strlen($zipdata) >= $pos + 16) &&
-                            (unpack('V', substr($zipdata, $pos + 8, 4))[1] === $pos - $dataOffset)) {
-                            $dataSize = $pos - $dataOffset;
+                        $size = $pos - $dataOffset;
+                        if ((strlen($zipdata) >= $pos + 8 + 2 * $sizeBytes) &&
+                            (substr($zipdata, $pos + 8, $sizeBytes) === substr(pack('VV', $size & 0xffffffff, $size >> 32), 0, $sizeBytes))) {
+                            $dataSize = $size;
                             $hasDescriptor = true;
                             break;
                         }
@@ -105,8 +134,8 @@ class IO_Zip {
                     }
                     $chunk['DataDescriptor'] = array(
                         'CRC32' => $reader->getUI32LE(),
-                        'CompressSize' => $reader->getUI32LE(),
-                        'UncompressSize' => $reader->getUI32LE());
+                        'CompressSize' => is_null($zip64) ? $reader->getUI32LE() : $this->getUI64LE($reader),
+                        'UncompressSize' => is_null($zip64) ? $reader->getUI32LE() : $this->getUI64LE($reader));
                 }
                 break;
             case "PK\x06\x08": // E. Archive extra data record
@@ -168,7 +197,28 @@ class IO_Zip {
                 $done = true;
                 break ;
             case "PK\x06\x06": // G. Zip64 end of central directory record
+                $size = $this->getUI64LE($reader); // of the rest of the record
+                if ($size < 44) {
+                    throw new IO_Bit_Exception("parse: too small Zip64 end of central directory record: $size");
+                }
+                $chunk['SizeOfRecord'] = $size;
+                $chunk['VersionMadeBy'] = $reader->getUI16LE();
+                $chunk['VersionNeeded'] = $reader->getUI16LE();
+                $chunk['NumOfDisk'] = $reader->getUI32LE();
+                $chunk['NumOfDiskWithStartCentralDirectory'] = $reader->getUI32LE();
+                $chunk['TotalNumOfEntriesOnDisk'] = $this->getUI64LE($reader);
+                $chunk['TotalNumOfEntries'] = $this->getUI64LE($reader);
+                $chunk['SizeOfCentralDirectory'] = $this->getUI64LE($reader);
+                $chunk['StartOffsetCentralDirectory'] = $this->getUI64LE($reader);
+                if ($size > 44) {
+                    $chunk['ExtensibleData'] = $reader->getData($size - 44);
+                }
+                break;
             case "PK\x06\x07": // H. Zip64 end of central directory locator
+                $chunk['NumOfDiskWithStartZip64EndOfCentralDirectory'] = $reader->getUI32LE();
+                $chunk['OffsetZip64EndOfCentralDirectory'] = $this->getUI64LE($reader);
+                $chunk['TotalNumOfDisks'] = $reader->getUI32LE();
+                break;
             default:
                 echo "Unknown: ".bin2hex($signature)." :$signature\n";
                 $done = true;
@@ -308,8 +358,15 @@ class IO_Zip {
                     }
                     $desc = $chunk['DataDescriptor'];
                     $writer->putUI32LE($desc['CRC32']);
-                    $writer->putUI32LE($desc['CompressSize']);
-                    $writer->putUI32LE($desc['UncompressSize']);
+                    $zip64 = self::zip64ExtraField($extra);
+                    foreach (array($desc['CompressSize'], $desc['UncompressSize']) as $size) {
+                        if (is_null($zip64)) {
+                            $writer->putUI32LE($size);
+                        } else {
+                            $writer->putUI32LE($size & 0xffffffff);
+                            $writer->putUI32LE($size >> 32);
+                        }
+                    }
                 }
                 break;
               case "PK\x06\x08":

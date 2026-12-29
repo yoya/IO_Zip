@@ -19,18 +19,24 @@ function file_($f) {
                 'date' => dosdate(2026, 11, 27), 'need' => 10, 'flag' => 0,
                 'lextra' => '', 'cextra' => '', 'comment' => '', 'made' => 0x031e,
                 'iattr' => 0, 'eattr' => 0, 'crc' => crc32($f['data']), 'hsize' => true,
-                'desc' => null);
+                'desc' => null, 'zip64' => false);
     return $f;
 }
 function local($f) {
     $c = $f['hsize'] ? strlen($f['data']) : 0;
     $u = $f['hsize'] ? $f['usize'] : 0;
     $crc = $f['hsize'] ? $f['crc'] : 0;
+    if ($f['zip64']) { // 0xFFFFFFFF sizes, the real ones in the extra field 0x0001
+        $f['lextra'] = pack('vvVVVV', 1, 16, $u, 0, $c, 0).$f['lextra'];
+        $c = $u = 0xffffffff;
+    }
     $s = "PK\x03\x04".pack('vvvvvVVVvv', $f['need'], $f['flag'], $f['method'], $f['time'], $f['date'],
                             $crc, $c, $u, strlen($f['name']), strlen($f['lextra']))
        .$f['name'].$f['lextra'].$f['data'];
     if (! is_null($f['desc'])) { // data descriptor, with or without signature
-        $s .= $f['desc'].pack('VVV', $f['crc'], strlen($f['data']), $f['usize']);
+        $s .= $f['desc'].($f['zip64']
+            ? pack('VVVVV', $f['crc'], strlen($f['data']), 0, $f['usize'], 0)
+            : pack('VVV', $f['crc'], strlen($f['data']), $f['usize']));
     }
     return $s;
 }
@@ -94,7 +100,18 @@ $files = array(
     // archive extra data record and digital signature
     'records.zip' => zip(array(array('name' => 'a', 'data' => '1')), '',
                          "PK\x06\x08".pack('V', 4).'EXTR', "PK\x05\x05".pack('v', 3).'sig'),
-    // Zip64 end of central directory record and locator (not supported: parse stops)
+    // Zip64 local file headers: sizes in the extra field, or in an 8 byte data
+    // descriptor (with and without the sizes in the extra field)
+    'zip64local.zip' => zip(array(
+        array('name' => 'a.txt', 'data' => 'hello', 'need' => 45, 'zip64' => true),
+    )),
+    'zip64desc.zip' => zip(array(
+        array('name' => 'a.txt', 'data' => 'hello', 'need' => 45, 'zip64' => true,
+              'flag' => 8, 'hsize' => false, 'desc' => "PK\x07\x08"),
+        array('name' => 'b.txt', 'data' => 'abc', 'need' => 45, 'zip64' => true,
+              'flag' => 8, 'desc' => ''),
+    )),
+    // Zip64 end of central directory record and locator
     'zip64.zip' => zip(array(array('name' => 'a', 'data' => '1')), '', '', '',
                        "PK\x06\x06".pack('VVvvVVVVVVVVVV', 44, 0, 45, 45, 0, 0, 1, 0, 1, 0, 47, 0, 32, 0)
                        ."PK\x06\x07".pack('VVVV', 0, 79, 0, 1)),
